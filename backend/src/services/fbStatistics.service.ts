@@ -182,6 +182,14 @@ const PARTNER_ROWS: PipelineStage[] = [
 /** How rows without an ad name are shown and filtered. */
 export const NO_AD_NAME = '(no ad name)';
 const MISSING_AD_NAMES = ['', '<NA>', 'nan', 'NaN', 'None', 'null', 'undefined'];
+/** Unfilled Facebook URL macro, e.g. "{{ad.name}}" — the real ad name never reached the partner. */
+const AD_NAME_PLACEHOLDER = '\\{\\{[^}]*\\}\\}';
+const IS_MISSING_AD_NAME = {
+  $or: [
+    { $in: [{ $trim: { input: { $toString: { $ifNull: ['$ad_name', ''] } } } }, MISSING_AD_NAMES] },
+    { $regexMatch: { input: { $toString: { $ifNull: ['$ad_name', ''] } }, regex: AD_NAME_PLACEHOLDER } },
+  ],
+};
 
 /**
  * Product category of a row, from its names: the offer name decides first ("GLP" in any
@@ -237,8 +245,10 @@ function blendStages(pre?: { reports: PipelineStage.Match; conversions: Pipeline
     { $addFields: { report_date: REPORT_DATE, provider_name: PROVIDER_NAME } },
     ...PROVIDER_FEE_STAGES,
     { $unionWith: { coll: 'facebook_conversions', pipeline: [...(pre ? [pre.conversions] : []), ...PARTNER_ROWS] as never } },
-    // one spelling for "no ad name" (empty, missing, or "<NA>" / "nan" left by a spreadsheet)
-    { $addFields: { ad_name: { $cond: [{ $in: [{ $ifNull: ['$ad_name', ''] }, MISSING_AD_NAMES] }, NO_AD_NAME, '$ad_name'] } } },
+    // one spelling for "no ad name": empty, missing, "<NA>" / "nan" left by a spreadsheet, or a
+    // tracking placeholder the ad link never filled in ("{{ad.name}}", "{{ad.id}}_{{ad.name}}") —
+    // so those rows show under "Rows without an ad name" on the Ad groups page and get a group per day
+    { $addFields: { ad_name: { $cond: [IS_MISSING_AD_NAME, NO_AD_NAME, '$ad_name'] } } },
     { $addFields: { category: CATEGORY } },
   ];
 }
