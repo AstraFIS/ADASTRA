@@ -75,6 +75,31 @@ export interface PartnerOfferRow {
   in_data: boolean;
 }
 
+export type ProductCategory = 'ED' | 'GLP';
+
+/** An offer or an ad and its ED / GLP category (Ad groups page → ED / GLP). */
+export interface CategoryRow {
+  kind: 'offer' | 'ad';
+  name: string;
+  /** For an ad: the offers its rows carry. */
+  offers: string[];
+  /** Decided from the names alone. */
+  auto: ProductCategory | 'Other';
+  /** Chosen by hand (null = Auto). */
+  chosen: ProductCategory | null;
+  /** What the dashboards use now; several when its rows still differ. */
+  effective: (ProductCategory | 'Other')[];
+  spendUsd: number;
+  revenueUsd: number;
+  rows: number;
+}
+
+export interface CategoryInput {
+  kind: CategoryRow['kind'];
+  name: string;
+  category: ProductCategory | null;
+}
+
 export const adAccessApi = {
   list: () => api.get<{ groups: AdGroup[]; ads: AdAssignment[] }>('/ad-access'),
   save: (body: { assignments: AdAssignmentInput[]; links: AdLinksInput[]; taxonomies: AdTaxonomyInput[] }) =>
@@ -85,6 +110,9 @@ export const adAccessApi = {
   partners: () => api.get<{ offers: PartnerOfferRow[] }>('/ad-access/partners'),
   savePartners: (items: Omit<PartnerOfferRow, 'in_data'>[]) =>
     api.put<{ saved: number; offers: PartnerOfferRow[] }>('/ad-access/partners', { items }),
+  categories: () => api.get<{ categories: ProductCategory[]; rows: CategoryRow[] }>('/ad-access/categories'),
+  saveCategories: (items: CategoryInput[]) =>
+    api.put<{ saved: number; rows: CategoryRow[] }>('/ad-access/categories', { items }),
   aiStatus: () => api.get<{ enabled: boolean }>('/ad-access/ai-status'),
   classify: (ads: { adName: string; imageUrl: string; landingUrl?: string | null }[]) =>
     api.post<{ results: ClassifyResult[] }>('/ad-access/classify', { ads }),
