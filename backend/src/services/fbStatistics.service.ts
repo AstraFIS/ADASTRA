@@ -66,12 +66,24 @@ export interface ProviderFeeStat {
   rows: number;
 }
 
+/** One product line's money for the selection (see categoryExpr). */
+export interface CategoryProfit {
+  category: (typeof CATEGORIES)[number];
+  total_revenue: number;
+  total_amount_spend: number; // incl. provider fees
+  provider_fees: number;
+  net_profit: number;
+  roas: number | null; // net_profit ÷ total_amount_spend, null without spend
+}
+
 export interface FbStatisticsResult {
   range: { key: DateRangeKey; label: string; from: string | null; to: string | null };
   filters: { ad: string | null; offer: string | null };
   statistics: FbStatistics;
   /** Every provider seen in the whole collection, with its totals for this selection (zeros if none). */
   providers: ProviderFeeStat[];
+  /** The Profit card split by product line (ED, GLP, then Other if any), same selection. */
+  by_category: CategoryProfit[];
   meta: { rows: number; ads: number; impressions: number; spend_before_fees: number; provider_fees: number };
 }
 
@@ -213,20 +225,28 @@ export const AUTO_CATEGORY = {
 };
 
 /**
- * The category every endpoint filters on: an ED / GLP chosen for the ad on the Ad groups
- * page, else one chosen for its offer, else AUTO_CATEGORY.
+ * The category every endpoint filters on: an ED / GLP chosen on the Ad groups page for the
+ * ad, else for its offer — Meta rows and partner rows each by their own choices — else
+ * AUTO_CATEGORY.
  */
 export function categoryExpr(o: CategoryOverrides = NO_OVERRIDES) {
   const ad = nameText('$ad_name');
   const offer = nameText('$offer_name');
-  const branches = [
-    [ad, o.edAds, 'ED'],
-    [ad, o.glpAds, 'GLP'],
-    [offer, o.edOffers, 'ED'],
-    [offer, o.glpOffers, 'GLP'],
-  ]
-    .filter(([, list]) => (list as string[]).length > 0)
-    .map(([input, list, then]) => ({ case: { $in: [input, list] }, then }));
+  const isPartner = { $eq: ['$_source', 'partner'] };
+  const branches = (['meta', 'partner'] as const).flatMap((src) => {
+    const own = src === 'partner' ? isPartner : { $not: [isPartner] };
+    const v = o[src];
+    return (
+      [
+        [ad, v.edAds, 'ED'],
+        [ad, v.glpAds, 'GLP'],
+        [offer, v.edOffers, 'ED'],
+        [offer, v.glpOffers, 'GLP'],
+      ] as const
+    )
+      .filter(([, list]) => list.length > 0)
+      .map(([input, list, then]) => ({ case: { $and: [own, { $in: [input, list] }] }, then }));
+  });
   return branches.length ? { $switch: { branches, default: AUTO_CATEGORY } } : AUTO_CATEGORY;
 }
 export const CATEGORIES = ['ED', 'GLP', 'Other'] as const;
@@ -513,7 +533,9 @@ export async function getFbStatistics(query: FbStatisticsQuery): Promise<FbStati
   const bounds = await resolveReportBounds(query);
   const match: ReportFilter = { ...baseMatch, ...dateMatch(bounds) }; // dateMatch always excludes rows without a date
 
-  const [agg] = await reportAggregate<{
+  // one group per product line (ED / GLP / Other); the totals are their sum
+  const byCat = await reportAggregate<{
+    _id: string;
     total_revenue: number;
     total_amount_spend: number;
     spend_before_fees: number;
@@ -529,7 +551,7 @@ export async function getFbStatistics(query: FbStatisticsQuery): Promise<FbStati
     { $match: match },
     {
       $group: {
-        _id: null,
+        _id: '$category',
         total_revenue: { $sum: num('revenue_usd') },
         total_amount_spend: { $sum: TOTAL_SPEND },
         spend_before_fees: { $sum: num('spend_usd') },
@@ -545,6 +567,40 @@ export async function getFbStatistics(query: FbStatisticsQuery): Promise<FbStati
     },
   ]);
 
+  const agg = byCat.length
+    ? byCat.reduce((t, g) => ({
+        total_revenue: t.total_revenue + g.total_revenue,
+        total_amount_spend: t.total_amount_spend + g.total_amount_spend,
+        spend_before_fees: t.spend_before_fees + g.spend_before_fees,
+        provider_fees: t.provider_fees + g.provider_fees,
+        landing_page_views: t.landing_page_views + g.landing_page_views,
+        link_clicks: t.link_clicks + g.link_clicks,
+        impressions: t.impressions + g.impressions,
+        leads: t.leads + g.leads,
+        purchases: t.purchases + g.purchases,
+        rows: t.rows + g.rows,
+        ads: [...new Set([...t.ads, ...g.ads])],
+        _id: '',
+      }))
+    : undefined;
+  const by_category: CategoryProfit[] = CATEGORIES.flatMap((category) => {
+    const g = byCat.find((c) => c._id === category);
+    // ED and GLP are always listed; Other only when some rows fall there
+    if (!g && category === 'Other') return [];
+    const revenue = round2(g?.total_revenue ?? 0);
+    const spend = round2(g?.total_amount_spend ?? 0);
+    return [
+      {
+        category,
+        total_revenue: revenue,
+        total_amount_spend: spend,
+        provider_fees: round2(g?.provider_fees ?? 0),
+        net_profit: round2(revenue - spend),
+        roas: spend > 0 ? Math.round(((revenue - spend) / spend) * 10000) / 10000 : null,
+      },
+    ];
+  });
+
   const range = describeRange(query, bounds);
   const filters = { ad: filterLabel(query.ad), offer: filterLabel(query.offer) };
   const providers = await providerFees(match);
@@ -555,6 +611,7 @@ export async function getFbStatistics(query: FbStatisticsQuery): Promise<FbStati
       filters,
       statistics: EMPTY,
       providers,
+      by_category,
       meta: { rows: 0, ads: 0, impressions: 0, spend_before_fees: 0, provider_fees: 0 },
     };
   }
@@ -566,6 +623,7 @@ export async function getFbStatistics(query: FbStatisticsQuery): Promise<FbStati
     range,
     filters,
     providers,
+    by_category,
     statistics: {
       total_revenue,
       total_amount_spend,

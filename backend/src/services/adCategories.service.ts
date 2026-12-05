@@ -1,4 +1,4 @@
-import { AdCategoryChoice, type AdCategory, type CategoryKind } from '../models/adCategory.model.js';
+import { AdCategoryChoice, type AdCategory, type CategoryKind, type CategorySource } from '../models/adCategory.model.js';
 import { resetCategoryOverrides } from './categoryOverrides.service.js';
 import { AUTO_CATEGORY, NO_AD_NAME, num, reportAggregate, TOTAL_SPEND } from './fbStatistics.service.js';
 
@@ -22,6 +22,7 @@ export interface CategoryRow {
 }
 
 export interface CategoryInput {
+  source: CategorySource;
   kind: CategoryKind;
   name: string;
   /** null = back to Auto */
@@ -35,8 +36,11 @@ const clean = (v: unknown) => {
 const round2 = (n: number) => Math.round(n * 100) / 100;
 const byName = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true });
 
-/** Every offer and every named ad in the Facebook data, with its auto / chosen / effective category. */
-export async function listCategories(): Promise<CategoryRow[]> {
+/**
+ * Every offer and every named ad in one source's rows — the Meta export or partner data —
+ * with its auto / chosen / effective category.
+ */
+export async function listCategories(source: CategorySource): Promise<CategoryRow[]> {
   const [groups, saved] = await Promise.all([
     reportAggregate<{
       _id: { ad: unknown; offer: unknown; auto: Category; cat: Category };
@@ -44,6 +48,7 @@ export async function listCategories(): Promise<CategoryRow[]> {
       revenue: number;
       rows: number;
     }>([
+      { $match: { _source: source === 'partner' ? 'partner' : { $ne: 'partner' } } },
       { $addFields: { _auto: AUTO_CATEGORY } },
       {
         $group: {
@@ -54,7 +59,7 @@ export async function listCategories(): Promise<CategoryRow[]> {
         },
       },
     ]),
-    AdCategoryChoice.find({}, { kind: 1, name: 1, category: 1, _id: 0 }).lean(),
+    AdCategoryChoice.find({ source }, { kind: 1, name: 1, category: 1, _id: 0 }).lean(),
   ]);
   const chosen = new Map(saved.map((s) => [`${s.kind}|${s.name}`, s.category]));
 
@@ -110,17 +115,26 @@ export async function listCategories(): Promise<CategoryRow[]> {
   return rows.sort((x, y) => x.kind.localeCompare(y.kind) || y.spendUsd - x.spendUsd || byName(x.name, y.name));
 }
 
+let indexesSynced = false;
+
 /** Saves ED / GLP choices; category null removes the choice (back to Auto). */
 export async function saveCategories(items: CategoryInput[]): Promise<number> {
   const latest = new Map<string, CategoryInput>();
-  for (const it of items) latest.set(`${it.kind}|${it.name.trim()}`, { ...it, name: it.name.trim() });
+  for (const it of items) latest.set(`${it.source}|${it.kind}|${it.name.trim()}`, { ...it, name: it.name.trim() });
   if (latest.size === 0) return 0;
+  if (!indexesSynced) {
+    // drops the first version's unique { kind, name } index, which would refuse the same
+    // name chosen for both Meta and partner rows
+    await AdCategoryChoice.syncIndexes();
+    indexesSynced = true;
+  }
   await AdCategoryChoice.bulkWrite(
-    [...latest.values()].map((it) =>
-      it.category
-        ? { updateOne: { filter: { kind: it.kind, name: it.name }, update: { $set: { category: it.category } }, upsert: true } }
-        : { deleteOne: { filter: { kind: it.kind, name: it.name } } },
-    ),
+    [...latest.values()].map((it) => {
+      const filter = { source: it.source, kind: it.kind, name: it.name };
+      return it.category
+        ? { updateOne: { filter, update: { $set: { category: it.category } }, upsert: true } }
+        : { deleteOne: { filter } };
+    }),
     { ordered: false },
   );
   resetCategoryOverrides();
