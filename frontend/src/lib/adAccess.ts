@@ -94,7 +94,11 @@ export interface CategoryRow {
   rows: number;
 }
 
+/** Whose rows: the Meta export or partner data (facebook_conversions). */
+export type CategorySource = 'meta' | 'partner';
+
 export interface CategoryInput {
+  source: CategorySource;
   kind: CategoryRow['kind'];
   name: string;
   category: ProductCategory | null;
@@ -110,9 +114,10 @@ export const adAccessApi = {
   partners: () => api.get<{ offers: PartnerOfferRow[] }>('/ad-access/partners'),
   savePartners: (items: Omit<PartnerOfferRow, 'in_data'>[]) =>
     api.put<{ saved: number; offers: PartnerOfferRow[] }>('/ad-access/partners', { items }),
-  categories: () => api.get<{ categories: ProductCategory[]; rows: CategoryRow[] }>('/ad-access/categories'),
-  saveCategories: (items: CategoryInput[]) =>
-    api.put<{ saved: number; rows: CategoryRow[] }>('/ad-access/categories', { items }),
+  categories: (source: CategorySource) =>
+    api.get<{ categories: ProductCategory[]; rows: CategoryRow[] }>(`/ad-access/categories?source=${source}`),
+  saveCategories: (source: CategorySource, items: CategoryInput[]) =>
+    api.put<{ saved: number; rows: CategoryRow[] }>(`/ad-access/categories?source=${source}`, { items }),
   aiStatus: () => api.get<{ enabled: boolean }>('/ad-access/ai-status'),
   classify: (ads: { adName: string; imageUrl: string; landingUrl?: string | null }[]) =>
     api.post<{ results: ClassifyResult[] }>('/ad-access/classify', { ads }),
