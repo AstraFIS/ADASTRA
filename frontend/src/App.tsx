@@ -4,6 +4,7 @@ import RequirePlatform from '@/auth/RequirePlatform';
 import RequireRole from '@/auth/RequireRole';
 import AdminLayout from '@/layouts/AdminLayout';
 import AdAccessPage from '@/pages/AdAccessPage';
+import AdCategoriesPage from '@/pages/AdCategoriesPage';
 import BingDashboardPage from '@/pages/BingDashboardPage';
 import FacebookAdDetailPage from '@/pages/FacebookAdDetailPage';
 import FacebookDashboardPage from '@/pages/FacebookDashboardPage';
@@ -36,6 +37,7 @@ export default function App() {
           <Route element={<RequireRole roles={['admin']} />}>
             <Route path="users" element={<UsersPage />} />
             <Route path="ad-access" element={<AdAccessPage />} />
+            <Route path="ad-access/categories" element={<AdCategoriesPage />} />
           </Route>
         </Route>
       </Route>
