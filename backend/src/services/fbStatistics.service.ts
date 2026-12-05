@@ -5,6 +5,7 @@ import { FacebookProvider } from '../models/facebookProvider.model.js';
 import type { DateRangeKey } from '../types/facebook.js';
 import { dayExpr } from '../utils/bingDate.js';
 import { DATE_RANGE_OPTIONS, isoDay, resolveRange } from '../utils/dateRange.js';
+import { type CategoryOverrides, loadCategoryOverrides, NO_OVERRIDES } from './categoryOverrides.service.js';
 
 export interface FbStatisticsQuery {
   range: DateRangeKey;
@@ -15,7 +16,7 @@ export interface FbStatisticsQuery {
   ad?: string | string[] | undefined;
   /** One offer, or several (any of them). */
   offer?: string | string[] | undefined;
-  /** "ED" / "GLP" / "Other" — one or several (see CATEGORY). */
+  /** "ED" / "GLP" / "Other" — one or several (see categoryExpr). */
   category?: string | string[] | undefined;
   /** Ad platform provider(s) (see reportBaseMatch / providerScope). */
   provider?: string | string[] | undefined;
@@ -192,23 +193,42 @@ const IS_MISSING_AD_NAME = {
 };
 
 /**
- * Product category of a row, from its names: the offer name decides first ("GLP" in any
- * case → GLP, else "ED" in capitals → ED — capitals only, so "Meds" is not ED), then the
- * ad name by the same rule; anything else is "Other".
+ * Product category of a row, from its names (used when no ED / GLP was chosen on the Ad
+ * groups page): the offer name decides first ("GLP" in any case → GLP, else "ED" in
+ * capitals → ED — capitals only, so "Meds" is not ED), then the ad name by the same rule.
+ * TrimRX (a GLP-1 weight-loss brand) is GLP, as on the Insights page; anything else is "Other".
  */
 const nameText = (field: string) => ({ $toString: { $ifNull: [field, ''] } });
 const has = (field: string, regex: string, options = '') => ({ $regexMatch: { input: nameText(field), regex, options } });
-export const CATEGORY = {
+export const AUTO_CATEGORY = {
   $switch: {
     branches: [
-      { case: has('$offer_name', 'glp', 'i'), then: 'GLP' },
+      { case: has('$offer_name', 'glp|trimrx', 'i'), then: 'GLP' },
       { case: has('$offer_name', 'ED'), then: 'ED' },
-      { case: has('$ad_name', 'glp', 'i'), then: 'GLP' },
+      { case: has('$ad_name', 'glp|trimrx', 'i'), then: 'GLP' },
       { case: has('$ad_name', 'ED'), then: 'ED' },
     ],
     default: 'Other',
   },
 };
+
+/**
+ * The category every endpoint filters on: an ED / GLP chosen for the ad on the Ad groups
+ * page, else one chosen for its offer, else AUTO_CATEGORY.
+ */
+export function categoryExpr(o: CategoryOverrides = NO_OVERRIDES) {
+  const ad = nameText('$ad_name');
+  const offer = nameText('$offer_name');
+  const branches = [
+    [ad, o.edAds, 'ED'],
+    [ad, o.glpAds, 'GLP'],
+    [offer, o.edOffers, 'ED'],
+    [offer, o.glpOffers, 'GLP'],
+  ]
+    .filter(([, list]) => (list as string[]).length > 0)
+    .map(([input, list, then]) => ({ case: { $in: [input, list] }, then }));
+  return branches.length ? { $switch: { branches, default: AUTO_CATEGORY } } : AUTO_CATEGORY;
+}
 export const CATEGORIES = ['ED', 'GLP', 'Other'] as const;
 
 /** First element of an array field, or null. */
@@ -236,10 +256,13 @@ const PROVIDER_FEE_STAGES: PipelineStage[] = [
  *  2. plus facebook_conversions (partner events: funnel + revenue, see PARTNER_ROWS),
  *     joined to the Facebook rows on day + ad name by the grouping of each endpoint.
  */
-export const BLENDED_REPORT_ROWS: PipelineStage[] = blendStages();
+export const BLENDED_REPORT_ROWS: PipelineStage[] = blendStages(undefined, NO_OVERRIDES);
 
 /** The blend, optionally reading only some days of each collection (see datePrefilter). */
-function blendStages(pre?: { reports: PipelineStage.Match; conversions: PipelineStage.Match }): PipelineStage[] {
+function blendStages(
+  pre: { reports: PipelineStage.Match; conversions: PipelineStage.Match } | undefined,
+  overrides: CategoryOverrides,
+): PipelineStage[] {
   return [
     ...(pre ? [pre.reports] : []),
     { $addFields: { report_date: REPORT_DATE, provider_name: PROVIDER_NAME } },
@@ -249,7 +272,7 @@ function blendStages(pre?: { reports: PipelineStage.Match; conversions: Pipeline
     // tracking placeholder the ad link never filled in ("{{ad.name}}", "{{ad.id}}_{{ad.name}}") —
     // so those rows show under "Rows without an ad name" on the Ad groups page and get a group per day
     { $addFields: { ad_name: { $cond: [IS_MISSING_AD_NAME, NO_AD_NAME, '$ad_name'] } } },
-    { $addFields: { category: CATEGORY } },
+    { $addFields: { category: categoryExpr(overrides) } },
   ];
 }
 
@@ -258,9 +281,10 @@ function blendStages(pre?: { reports: PipelineStage.Match; conversions: Pipeline
  * fees from the provider table). Use this instead of a model's own aggregate().
  * A leading date-range $match is also applied to each collection before the blend.
  */
-export function reportAggregate<T>(pipeline: PipelineStage[]) {
-  const pre = datePrefilter(pipeline);
-  return FacebookAdReport.aggregate<T>([...(pre ? blendStages(pre) : BLENDED_REPORT_ROWS), ...pipeline]);
+export async function reportAggregate<T>(pipeline: PipelineStage[]): Promise<T[]> {
+  const pre = datePrefilter(pipeline) ?? undefined;
+  const overrides = await loadCategoryOverrides();
+  return FacebookAdReport.aggregate<T>([...blendStages(pre, overrides), ...pipeline]);
 }
 
 /**
