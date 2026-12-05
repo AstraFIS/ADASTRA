@@ -11,6 +11,7 @@ import {
 import { formatCurrency, formatDate, formatPercent } from '@/lib/format';
 import BulkTaxonomyPanel, { type ImportItem } from '@/components/BulkTaxonomyPanel';
 import TaxonomyEditor from '@/components/TaxonomyEditor';
+import CategoriesPanel from '@/components/CategoriesPanel';
 import PartnerOffersPanel from '@/components/PartnerOffersPanel';
 import UnnamedRowsPanel from '@/components/UnnamedRowsPanel';
 
@@ -428,6 +429,8 @@ export default function AdAccessPage() {
       )}
 
       <UnnamedRowsPanel />
+
+      <CategoriesPanel />
 
       <PartnerOffersPanel />
 
