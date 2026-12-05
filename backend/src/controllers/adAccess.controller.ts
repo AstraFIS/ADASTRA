@@ -15,6 +15,8 @@ import {
 } from '../services/adAccessAdmin.service.js';
 import { classifyCreative, isAiConfigured } from '../services/adTaxonomyAi.service.js';
 import { taxonomyDataSchema } from '../utils/taxonomySchema.js';
+import { AD_CATEGORIES, CATEGORY_KINDS } from '../models/adCategory.model.js';
+import { listCategories, saveCategories } from '../services/adCategories.service.js';
 
 const adName = z.string().trim().min(1).max(200);
 
@@ -143,4 +145,30 @@ export async function classifyAds(req: Request, res: Response): Promise<void> {
     }),
   );
   res.json({ results });
+}
+
+const categoriesSchema = z.object({
+  items: z
+    .array(
+      z.object({
+        kind: z.enum(CATEGORY_KINDS),
+        name: z.string().trim().min(1).max(300),
+        category: z.enum(AD_CATEGORIES).nullable(),
+      }),
+    )
+    .min(1)
+    .max(2000),
+});
+
+/** GET /api/ad-access/categories — every offer and ad with its ED / GLP category (admin only) */
+export async function getCategories(_req: Request, res: Response): Promise<void> {
+  res.json({ categories: AD_CATEGORIES, rows: await listCategories() });
+}
+
+/** PUT /api/ad-access/categories — choose ED / GLP per offer or ad; null goes back to Auto (admin only) */
+export async function putCategories(req: Request, res: Response): Promise<void> {
+  const { items } = categoriesSchema.parse(req.body);
+  const saved = await saveCategories(items);
+  await bumpDataVersion(); // every dashboard's ED / GLP filter depends on these
+  res.json({ saved, rows: await listCategories() });
 }
