@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { adAccessApi, type CategoryRow, type ProductCategory } from '@/lib/adAccess';
+import { adAccessApi, type CategoryRow, type CategorySource, type ProductCategory } from '@/lib/adAccess';
 import { formatCurrency } from '@/lib/format';
 
 /** '' = Auto (decided from the names). */
@@ -21,11 +21,14 @@ function Tag({ value }: { value: string }) {
   return <span className={`rounded border px-1.5 py-0.5 text-[11px] font-semibold ${TAG[value] ?? TAG.Other}`}>{value}</span>;
 }
 
+const SOURCE_LABEL: Record<CategorySource, string> = { meta: 'Meta', partner: 'partner data' };
+
 /**
- * ED / GLP per offer or per ad, for the dashboards' "ED + GLP" filter. Auto decides from the
- * offer and ad names; a choice here wins (an ad's choice over its offer's) everywhere.
+ * ED / GLP per offer or per ad of one source (Meta export or partner data), for the
+ * dashboards' ED / GLP filter. Auto decides from the offer and ad names; a choice here wins
+ * (an ad's choice over its offer's) for that source's rows only.
  */
-export default function CategoriesPanel() {
+export default function CategoriesPanel({ source }: { source: CategorySource }) {
   const [rows, setRows] = useState<CategoryRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [draft, setDraft] = useState<Map<string, Choice>>(new Map());
@@ -38,11 +41,16 @@ export default function CategoriesPanel() {
   const [open, setOpen] = useState(true);
 
   useEffect(() => {
+    setRows(null);
+    setError(null);
+    setDraft(new Map());
+    setSelected(new Set());
+    setNotice(null);
     adAccessApi
-      .categories()
+      .categories(source)
       .then((r) => setRows(r.rows))
       .catch((e: unknown) => setError(e instanceof Error ? e.message : 'Could not load categories'));
-  }, []);
+  }, [source]);
 
   const current = (r: CategoryRow): Choice => (draft.has(keyOf(r)) ? draft.get(keyOf(r))! : (r.chosen ?? ''));
   /** The category it will have once saved (a pending choice, else what the dashboards use now). */
@@ -59,7 +67,7 @@ export default function CategoriesPanel() {
       const s = shown(r);
       if (s.includes('Other')) {
         c[r.kind] += 1;
-        if (r.kind === 'offer') c.otherSpend += r.spendUsd;
+        if (r.kind === 'offer') c.otherSpend += r.spendUsd + r.revenueUsd;
       }
     });
     return c;
@@ -121,8 +129,8 @@ export default function CategoriesPanel() {
     try {
       const items = rows
         .filter((r) => draft.has(keyOf(r)))
-        .map((r) => ({ kind: r.kind, name: r.name, category: (draft.get(keyOf(r)) || null) as ProductCategory | null }));
-      const res = await adAccessApi.saveCategories(items);
+        .map((r) => ({ source, kind: r.kind, name: r.name, category: (draft.get(keyOf(r)) || null) as ProductCategory | null }));
+      const res = await adAccessApi.saveCategories(source, items);
       setRows(res.rows);
       setDraft(new Map());
       setNotice({ tone: 'ok', text: `Saved ${items.length} change${items.length === 1 ? '' : 's'}. The ED / GLP filter uses them now.` });
@@ -141,12 +149,13 @@ export default function CategoriesPanel() {
       <div className="flex flex-wrap items-start justify-between gap-3">
         <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open} className="text-left">
           <h2 id="categories-heading" className="text-base font-bold text-ink">
-            {open ? '▾' : '▸'} ED / GLP
+            {open ? '▾' : '▸'} ED / GLP — {source === 'meta' ? 'Meta' : 'Partner data'}
           </h2>
           <p className="mt-0.5 max-w-3xl text-xs text-ink-3">
-            Which product line each offer or ad belongs to, for the dashboards' ED / GLP filter. <b>Auto</b> decides from
-            the offer and ad names; anything it can't place is <b>Other</b> and drops out when you filter on ED or GLP.
-            Choose ED or GLP to fix it — an ad's choice wins over its offer's.
+            Offers and ads as they appear in the {source === 'meta' ? 'Meta export (spend)' : 'partner data (events and revenue)'}.{' '}
+            <b>Auto</b> decides from the offer and ad names; anything it can't place is <b>Other</b> and drops out when you
+            filter on ED or GLP. A choice here applies to {SOURCE_LABEL[source]} rows only — an ad's choice wins over its
+            offer's.
           </p>
         </button>
         <div className="flex items-center gap-3">
@@ -224,7 +233,8 @@ export default function CategoriesPanel() {
                   </th>
                   <th className="py-2 pr-3 font-medium">{view === 'offer' ? 'Offer' : 'Ad'}</th>
                   {view === 'ad' && <th className="py-2 pr-3 font-medium">Offer(s)</th>}
-                  <th className="py-2 pr-3 text-right font-medium">Spend</th>
+                  {source === 'meta' && <th className="py-2 pr-3 text-right font-medium">Spend</th>}
+                  {source === 'partner' && <th className="py-2 pr-3 text-right font-medium">Rows</th>}
                   <th className="py-2 pr-3 text-right font-medium">Revenue</th>
                   <th className="py-2 pr-3 font-medium">Now</th>
                   <th className="py-2 font-medium">Category</th>
@@ -249,7 +259,9 @@ export default function CategoriesPanel() {
                           {r.offers.join(', ')}
                         </td>
                       )}
-                      <td className="py-1.5 pr-3 text-right tabular-nums text-ink-2">{formatCurrency(r.spendUsd)}</td>
+                      <td className="py-1.5 pr-3 text-right tabular-nums text-ink-2">
+                        {source === 'meta' ? formatCurrency(r.spendUsd) : r.rows.toLocaleString()}
+                      </td>
                       <td className="py-1.5 pr-3 text-right tabular-nums text-ink-2">{formatCurrency(r.revenueUsd)}</td>
                       <td className="py-1.5 pr-3">
                         <span className="flex gap-1">

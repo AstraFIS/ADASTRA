@@ -1,5 +1,5 @@
 import { formatCurrency, formatInteger, formatPercent } from '@/lib/format';
-import type { FbStatistics } from '@/types/fbStatistics';
+import type { CategoryProfit, FbStatistics } from '@/types/fbStatistics';
 
 interface Props {
   kpi: FbStatistics | null;
@@ -8,7 +8,15 @@ interface Props {
   impressions: number | null;
   caption: string;
   busy?: boolean;
+  /** The Profit card split by ED / GLP (rows with no money are left out). */
+  byCategory?: CategoryProfit[] | null;
 }
+
+const CATEGORY_STYLE: Record<CategoryProfit['category'], string> = {
+  ED: 'border-azure/50 bg-azure/10 text-azure',
+  GLP: 'border-revenue/50 bg-revenue/10 text-revenue',
+  Other: 'border-loss/50 bg-loss/10 text-loss',
+};
 
 const NA = '—';
 const pct = (num: number, den: number) => (den > 0 ? formatPercent(num / den, num / den < 0.1 ? 2 : 1) : NA);
@@ -28,7 +36,8 @@ interface Step {
  * path from impression to purchase, with each step's count, its conversion from the step
  * before and its cost (CPM, CPC, CPL, CAC).
  */
-export default function KpiPanel({ kpi, fees, impressions, caption, busy = false }: Props) {
+export default function KpiPanel({ kpi, fees, impressions, caption, busy = false, byCategory = null }: Props) {
+  const split = (byCategory ?? []).filter((c) => c.total_revenue !== 0 || c.total_amount_spend !== 0);
   const roas = kpi && kpi.total_amount_spend > 0 ? kpi.net_profit / kpi.total_amount_spend : null;
   const loss = (kpi?.net_profit ?? 0) < 0;
 
@@ -95,6 +104,48 @@ export default function KpiPanel({ kpi, fees, impressions, caption, busy = false
             </dd>
           </div>
         </dl>
+        {split.length > 0 && (
+          <table className="mt-4 w-full border-collapse text-sm" aria-label="Profit by ED and GLP">
+            <thead>
+              <tr className="text-left text-[11px] uppercase tracking-[0.06em] text-ink-3">
+                <th className="py-1 pr-2 font-medium">By category</th>
+                <th className="py-1 pr-2 text-right font-medium">Revenue</th>
+                <th className="py-1 pr-2 text-right font-medium">Spent</th>
+                <th className="py-1 pr-2 text-right font-medium">Net profit</th>
+                <th className="py-1 text-right font-medium">ROAS</th>
+              </tr>
+            </thead>
+            <tbody>
+              {split.map((c) => {
+                const neg = c.net_profit < 0;
+                return (
+                  <tr key={c.category} className="border-t border-line">
+                    <td className="py-1.5 pr-2">
+                      <span className={`rounded border px-1.5 py-0.5 text-[11px] font-semibold ${CATEGORY_STYLE[c.category]}`}>{c.category}</span>
+                    </td>
+                    <td className="whitespace-nowrap py-1.5 pr-2 text-right tabular-nums text-revenue">{formatCurrency(c.total_revenue)}</td>
+                    <td
+                      className="whitespace-nowrap py-1.5 pr-2 text-right tabular-nums text-spend"
+                      title={c.provider_fees ? `incl. ${formatCurrency(c.provider_fees)} fees` : undefined}
+                    >
+                      {formatCurrency(c.total_amount_spend)}
+                    </td>
+                    <td className={`whitespace-nowrap py-1.5 pr-2 text-right font-semibold tabular-nums ${neg ? 'text-loss' : 'text-revenue'}`}>
+                      {formatCurrency(c.net_profit)}
+                    </td>
+                    <td
+                      className={`whitespace-nowrap py-1.5 text-right text-xs font-semibold tabular-nums ${
+                        c.roas === null ? 'text-ink-3' : c.roas < 0 ? 'text-loss' : 'text-revenue'
+                      }`}
+                    >
+                      {c.roas === null ? 'n/a' : formatPercent(c.roas, 1)}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        )}
       </div>
 
       {/* path to purchase */}
