@@ -486,6 +486,7 @@ export default function FacebookDashboardPage() {
         impressions={statsData ? statsData.meta.impressions : null}
         caption={periodLabel}
         busy={statsBusy}
+        byCategory={statsData?.by_category ?? null}
       />
 
       {stats.kind === 'error' && (

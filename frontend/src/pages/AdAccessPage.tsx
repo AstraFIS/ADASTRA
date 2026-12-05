@@ -11,7 +11,7 @@ import {
 import { formatCurrency, formatDate, formatPercent } from '@/lib/format';
 import BulkTaxonomyPanel, { type ImportItem } from '@/components/BulkTaxonomyPanel';
 import TaxonomyEditor from '@/components/TaxonomyEditor';
-import CategoriesPanel from '@/components/CategoriesPanel';
+import AdGroupsViewSwitch from '@/components/AdGroupsViewSwitch';
 import PartnerOffersPanel from '@/components/PartnerOffersPanel';
 import UnnamedRowsPanel from '@/components/UnnamedRowsPanel';
 
@@ -404,15 +404,18 @@ export default function AdAccessPage() {
 
   return (
     <div className="space-y-6 pb-24">
-      <header>
-        <p className="text-sm font-medium uppercase tracking-[0.12em] text-ink-3">Administration</p>
-        <h1 className="mt-2 text-3xl font-extrabold tracking-tight text-ink md:text-4xl">Ad groups</h1>
-        <p className="mt-2 max-w-3xl text-base text-ink-2">
-          Choose which group (Meta1 or Meta2) each Facebook ad belongs to. Changes are saved permanently to the database
-          and decide which ads each user can see. Ads left unassigned are visible to admins only. You can also add or
-          fix each ad's creative and landing page links here, and add its creative taxonomy with confidence scores (type
-          it, fill it with AI, or bulk import it); the links and taxonomy show on the ad's page.
-        </p>
+      <header className="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <p className="text-sm font-medium uppercase tracking-[0.12em] text-ink-3">Administration</p>
+          <h1 className="mt-2 text-3xl font-extrabold tracking-tight text-ink md:text-4xl">Ad groups</h1>
+          <p className="mt-2 max-w-3xl text-base text-ink-2">
+            Choose which group (Meta1 or Meta2) each Facebook ad belongs to. Changes are saved permanently to the database
+            and decide which ads each user can see. Ads left unassigned are visible to admins only. You can also add or
+            fix each ad's creative and landing page links here, and add its creative taxonomy with confidence scores (type
+            it, fill it with AI, or bulk import it); the links and taxonomy show on the ad's page.
+          </p>
+        </div>
+        <AdGroupsViewSwitch current="groups" />
       </header>
 
       {notice && (
@@ -429,8 +432,6 @@ export default function AdAccessPage() {
       )}
 
       <UnnamedRowsPanel />
-
-      <CategoriesPanel />
 
       <PartnerOffersPanel />
 
