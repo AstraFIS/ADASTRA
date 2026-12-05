@@ -15,7 +15,7 @@ import {
 } from '../services/adAccessAdmin.service.js';
 import { classifyCreative, isAiConfigured } from '../services/adTaxonomyAi.service.js';
 import { taxonomyDataSchema } from '../utils/taxonomySchema.js';
-import { AD_CATEGORIES, CATEGORY_KINDS } from '../models/adCategory.model.js';
+import { AD_CATEGORIES, CATEGORY_KINDS, CATEGORY_SOURCES } from '../models/adCategory.model.js';
 import { listCategories, saveCategories } from '../services/adCategories.service.js';
 
 const adName = z.string().trim().min(1).max(200);
@@ -151,6 +151,7 @@ const categoriesSchema = z.object({
   items: z
     .array(
       z.object({
+        source: z.enum(CATEGORY_SOURCES),
         kind: z.enum(CATEGORY_KINDS),
         name: z.string().trim().min(1).max(300),
         category: z.enum(AD_CATEGORIES).nullable(),
@@ -160,15 +161,19 @@ const categoriesSchema = z.object({
     .max(2000),
 });
 
-/** GET /api/ad-access/categories — every offer and ad with its ED / GLP category (admin only) */
-export async function getCategories(_req: Request, res: Response): Promise<void> {
-  res.json({ categories: AD_CATEGORIES, rows: await listCategories() });
+const sourceQuery = z.object({ source: z.enum(CATEGORY_SOURCES).default('meta') });
+
+/** GET /api/ad-access/categories?source=meta|partner — every offer and ad of that source with its ED / GLP category (admin only) */
+export async function getCategories(req: Request, res: Response): Promise<void> {
+  const { source } = sourceQuery.parse(req.query);
+  res.json({ categories: AD_CATEGORIES, source, rows: await listCategories(source) });
 }
 
-/** PUT /api/ad-access/categories — choose ED / GLP per offer or ad; null goes back to Auto (admin only) */
+/** PUT /api/ad-access/categories?source=… — choose ED / GLP per offer or ad; null goes back to Auto (admin only) */
 export async function putCategories(req: Request, res: Response): Promise<void> {
   const { items } = categoriesSchema.parse(req.body);
+  const { source } = sourceQuery.parse(req.query);
   const saved = await saveCategories(items);
   await bumpDataVersion(); // every dashboard's ED / GLP filter depends on these
-  res.json({ saved, rows: await listCategories() });
+  res.json({ saved, source, rows: await listCategories(source) });
 }
