@@ -2,9 +2,11 @@ import { Router } from 'express';
 import {
   classifyAds,
   getAdAccess,
+  getCategories,
   getAiStatus,
   getPartnerOffers,
   getUnnamedRows,
+  putCategories,
   putPartnerOffers,
   saveAdAccess,
   saveUnnamedRows,
@@ -22,5 +24,7 @@ adAccessRouter.get('/rows', getUnnamedRows);
 adAccessRouter.put('/rows', saveUnnamedRows);
 adAccessRouter.get('/partners', getPartnerOffers);
 adAccessRouter.put('/partners', putPartnerOffers);
+adAccessRouter.get('/categories', getCategories);
+adAccessRouter.put('/categories', putCategories);
 adAccessRouter.get('/ai-status', getAiStatus);
 adAccessRouter.post('/classify', classifyAds);
